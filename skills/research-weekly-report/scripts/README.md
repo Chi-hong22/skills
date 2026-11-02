@@ -34,7 +34,7 @@ python generate_weekly_report.py --input daily-logs/2026-01/ --weekly-root weekl
 # 显式指定上一份周报
 python generate_weekly_report.py --input daily-logs/ --previous-report weekly-reports/2026/01/周报_260118.md
 
-# 指定输出并跳过交互确认
+# 指定输出并跳过候选范围确认（不跳过主题确认）
 python generate_weekly_report.py --input daily-logs/ --output report.md --auto-confirm
 ```
 
@@ -45,7 +45,7 @@ python generate_weekly_report.py --input daily-logs/ --output report.md --auto-c
 - `--base-path`：周报基础路径（默认：`/04_自我管理/00_日志`）
 - `--weekly-root`：历史周报根目录；未提供时尝试从输出路径或 `base-path` 推断
 - `--previous-report`：显式指定上一份周报路径，优先级高于 `--weekly-root`
-- `--auto-confirm`：跳过终端交互确认，直接继续生成模板
+- `--auto-confirm`：仅跳过候选范围的终端交互确认，直接继续生成模板；不代表已确认主题或授权全自动写作
 
 **范围判定规则**：
 
@@ -59,12 +59,12 @@ python generate_weekly_report.py --input daily-logs/ --output report.md --auto-c
 
 脚本生成面向导师的写作骨架；本次仅同步提示语，不改变范围计算或CLI行为：
 
-1. `本周概述`：先形成分析判断，再用连续自然段说明认识、问题与方向；数据在详述支撑，不能以读数串替代分析结果。
-2. `主题`：优先保留用户和日志已有名称，子实验归回主线，独立阅读另设章节。
-3. 主题以分析判断和最少必要证据呈现，当前问题与下一验证按实际内容保留，不照填空节。
+1. 填写正文前由上层 AI 提出主题清单与汇报重点，询问遗漏候选是否加入，等用户确认；仅明确要求自行定题并直接成稿的全自动运行可跳过。
+2. `本周概述`：将材料消化成导师能理解的进展、结果及其意义，用连续自然段说明必要背景，不堆读数或代码，不要求每项工作形成新认识。
+3. `主题`：优先保留用户和日志已有名称，子实验归回主线，独立阅读另设章节；主题背景、进展与结果由最少必要证据支撑，当前问题与下一验证按实际内容保留，不照填空节。
 4. 骨架中的占位文案与 `SKILL.md` 的评价标准（六问）和写作规则对齐。
 
-**边界**：该脚本只生成模板骨架与候选范围摘要，不负责认识变化过滤、主题归并、图文取舍和内容填充；这些工作仍由 AI 根据 `SKILL.md` 完成。
+**边界**：该脚本只生成模板骨架与候选范围摘要，不负责主题确认、内容筛选、主题归并、图文取舍和内容填充；这些工作仍由 AI 根据 `SKILL.md` 完成。
 
 运行前核实当前库目录并显式传入 `--base-path` 或 `--output`；旧默认路径不是目录事实。检查现有依赖，骨架生成不代表最终周报完成或科研验证通过。
 
