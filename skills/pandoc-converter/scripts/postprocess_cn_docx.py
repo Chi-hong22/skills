@@ -1,138 +1,168 @@
-"""Input: 一份由 pandoc + assets/reference_cn.docx 生成的中文 docx；依赖 python-docx。
-Output: 就地修好 pandoc 不处理的版式细节——表格撑满版心、压成三线表并加粗表头，题注与图片居中，时间范围行居中。
-Pos: 中文报告版式管线的第二步（make_reference_cn.py 管样式，本脚本管单篇文档的局部版式）。
-一旦本文件被更新，务必更新开头注释与 SKILL.md 的「中文报告版式」一节。
+"""Input: 一份由 pandoc 生成的中文 docx；仅使用 Python 标准库（通过 _docx_xml.py）。
+Output: 就地修补 pandoc 不处理的局部版式——表格撑满版心、压成三线表并加粗表头，题注与图片居中。
+Pos: 中文报告版式管线的后处理模块（可单独运行，也可由 convert.py --cn / --postprocess-cn 自动调用）。
+一旦本文件被更新，务必更新开头注释、scripts/README.md 与 SKILL.md。
 
-pandoc 写出的表格是 tblW=auto + 等分 gridCol，Word 会按等分列宽硬排，中文列名因此被折行；
-这里改成 100% 版心宽 + autofit，让 Word 按内容分配列宽。
+pandoc 写出的表格是 tblW=auto + 等分 gridCol，Word 会按等分列宽硬排，中文列名因此折行；
+本脚本将其改为 100% 版心宽 + autofit，并统一三线表与题注样式。
 
 用法：
     python scripts/postprocess_cn_docx.py report.docx
+    python scripts/postprocess_cn_docx.py report.docx --center-time-range
 """
 from __future__ import annotations
 
 import argparse
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Pt
+from _docx_xml import (
+    PPR_ORDER,
+    TBLPR_ORDER,
+    TCPR_ORDER,
+    appendBorder,
+    applyThreeLineBorders,
+    ensureChild,
+    ensureOrderedChild,
+    makeElement,
+    ptToTwips,
+    qn,
+    removeChildren,
+    setBold,
+    setFontSize,
+    updateDocxParts,
+)
 
-CAPTION_RE = re.compile(r"^(表|图)\s*\d")
-DRAWING = qn("w:drawing")
-
-
-def set_border(parent, tag: str, val: str, size: int = 0) -> None:
-    el = OxmlElement(tag)
-    el.set(qn("w:val"), val)
-    el.set(qn("w:sz"), str(size))
-    el.set(qn("w:space"), "0")
-    el.set(qn("w:color"), "000000" if val == "single" else "auto")
-    parent.append(el)
-
-
-def three_line(table) -> None:
-    """三线表：表格只留上下两条粗线，表头行下加一条，其余行线去掉。"""
-    tbl_pr = table._tbl.tblPr
-    old = tbl_pr.find(qn("w:tblBorders"))
-    if old is not None:
-        tbl_pr.remove(old)
-    borders = OxmlElement("w:tblBorders")
-    for tag, val, size in (
-        ("w:top", "single", 8),
-        ("w:left", "none", 0),
-        ("w:bottom", "single", 8),
-        ("w:right", "none", 0),
-        ("w:insideH", "none", 0),
-        ("w:insideV", "none", 0),
-    ):
-        set_border(borders, tag, val, size)
-    tbl_pr.append(borders)
-    for cell in table.rows[0].cells:
-        tc_pr = cell._tc.get_or_add_tcPr()
-        old_tc = tc_pr.find(qn("w:tcBorders"))
-        if old_tc is not None:
-            tc_pr.remove(old_tc)
-        tc_borders = OxmlElement("w:tcBorders")
-        set_border(tc_borders, "w:bottom", "single", 8)
-        tc_pr.append(tc_borders)
+CAPTION_PREFIX_RE = re.compile(r"^(表|图)\s*\d")
+CAPTION_MAX_LEN = 60
+CAPTION_SIZE_PT = 10.5
+SENTENCE_ENDINGS = ("。", "！", "？", ".", "!", "?", "；", ";", "：", ":")
 
 
-def fix_tables(doc) -> None:
-    for table in doc.tables:
-        tbl_pr = table._tbl.tblPr
-        width = tbl_pr.find(qn("w:tblW"))
-        if width is None:
-            width = OxmlElement("w:tblW")
-            tbl_pr.append(width)
-        width.set(qn("w:type"), "pct")
-        width.set(qn("w:w"), "5000")
-        layout = tbl_pr.find(qn("w:tblLayout"))
-        if layout is None:
-            layout = OxmlElement("w:tblLayout")
-            tbl_pr.append(layout)
-        layout.set(qn("w:type"), "autofit")
+def paragraphText(para: ET.Element) -> str:
+    return "".join(t.text or "" for t in para.iter(qn("w:t"))).strip()
+
+
+def isCaptionParagraph(text: str) -> bool:
+    """区分真正的图/表题注与以“图 1 展示了……”开头的正文长句。"""
+    if not CAPTION_PREFIX_RE.match(text):
+        return False
+    if len(text) > CAPTION_MAX_LEN:
+        return False
+    return not text.endswith(SENTENCE_ENDINGS)
+
+
+def isHeadingParagraph(para: ET.Element) -> bool:
+    p_style = para.find(f"{qn('w:pPr')}/{qn('w:pStyle')}")
+    if p_style is None:
+        return False
+    style_val = p_style.get(qn("w:val"), "")
+    return style_val.startswith("Heading")
+
+
+def centerParagraph(para: ET.Element) -> None:
+    ppr = ensureChild(para, "w:pPr", insert_at=0)
+    ensureOrderedChild(ppr, "w:jc", PPR_ORDER).set(qn("w:val"), "center")
+    ensureOrderedChild(ppr, "w:ind", PPR_ORDER).set(qn("w:firstLine"), "0")
+
+
+def setRunBold(run: ET.Element) -> None:
+    setBold(ensureChild(run, "w:rPr", insert_at=0))
+
+
+def fixTables(body: ET.Element) -> None:
+    for tbl in body.iter(qn("w:tbl")):
+        tbl_pr = ensureChild(tbl, "w:tblPr", insert_at=0)
+        tbl_w = ensureOrderedChild(tbl_pr, "w:tblW", TBLPR_ORDER)
+        tbl_w.set(qn("w:type"), "pct")
+        tbl_w.set(qn("w:w"), "5000")
+
         if tbl_pr.find(qn("w:jc")) is None:
-            jc = OxmlElement("w:jc")
-            jc.set(qn("w:val"), "center")
-            tbl_pr.append(jc)
-        three_line(table)
+            ensureOrderedChild(tbl_pr, "w:jc", TBLPR_ORDER).set(qn("w:val"), "center")
 
-        for index, row in enumerate(table.rows):
-            if index == 0:
-                tr_pr = row._tr.get_or_add_trPr()
+        applyThreeLineBorders(tbl_pr)
+
+        tbl_layout = ensureOrderedChild(tbl_pr, "w:tblLayout", TBLPR_ORDER)
+        tbl_layout.set(qn("w:type"), "autofit")
+
+        rows = tbl.findall(qn("w:tr"))
+        for row_idx, row in enumerate(rows):
+            if row_idx == 0:
+                tr_pr = ensureChild(row, "w:trPr", insert_at=0)
                 if tr_pr.find(qn("w:tblHeader")) is None:
-                    tr_pr.append(OxmlElement("w:tblHeader"))
-            for cell in row.cells:
-                cell.vertical_alignment = 1  # 垂直居中
-                for para in cell.paragraphs:
-                    para.paragraph_format.first_line_indent = Pt(0)
-                    para.paragraph_format.space_before = Pt(0)
-                    para.paragraph_format.space_after = Pt(0)
-                    if index == 0:
-                        for run in para.runs:
-                            run.font.bold = True
+                    tr_pr.append(makeElement("w:tblHeader"))
+            for cell in row.findall(qn("w:tc")):
+                tc_pr = ensureChild(cell, "w:tcPr", insert_at=0)
+                if row_idx == 0:
+                    removeChildren(tc_pr, "w:tcBorders")
+                    tc_borders = ensureOrderedChild(tc_pr, "w:tcBorders", TCPR_ORDER)
+                    appendBorder(tc_borders, "w:bottom", "single", 8)
+                ensureOrderedChild(tc_pr, "w:vAlign", TCPR_ORDER).set(qn("w:val"), "center")
+
+                for para in cell.findall(qn("w:p")):
+                    ppr = ensureChild(para, "w:pPr", insert_at=0)
+                    ensureOrderedChild(ppr, "w:ind", PPR_ORDER).set(qn("w:firstLine"), "0")
+                    spacing = ensureOrderedChild(ppr, "w:spacing", PPR_ORDER)
+                    spacing.set(qn("w:before"), "0")
+                    spacing.set(qn("w:after"), "0")
+                    if row_idx == 0:
+                        for run in para.iter(qn("w:r")):
+                            setRunBold(run)
 
 
-def center(para) -> None:
-    para.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    para.paragraph_format.first_line_indent = Pt(0)
+def fixParagraphs(body: ET.Element, center_time_range: bool) -> None:
+    drawing_tag = qn("w:drawing")
+    spacing_6pt = ptToTwips(6)
 
-
-def fix_paragraphs(doc) -> None:
-    for para in doc.paragraphs:
-        text = para.text.strip()
-        if para._p.find(f".//{DRAWING}") is not None:
-            center(para)
+    for para in body.findall(qn("w:p")):
+        if para.find(f".//{drawing_tag}") is not None:
+            centerParagraph(para)
             continue
-        if text.startswith("时间范围"):
-            center(para)
+        text = paragraphText(para)
+        if center_time_range and text.startswith("时间范围"):
+            centerParagraph(para)
             continue
-        if CAPTION_RE.match(text):
-            center(para)
-            para.paragraph_format.space_before = Pt(6)
-            para.paragraph_format.space_after = Pt(6)
-            para.paragraph_format.keep_with_next = True
-            for run in para.runs:
-                run.font.bold = True
-                run.font.size = Pt(10.5)
+        if isHeadingParagraph(para):
+            continue
+        if isCaptionParagraph(text):
+            centerParagraph(para)
+            ppr = ensureChild(para, "w:pPr", insert_at=0)
+            ensureOrderedChild(ppr, "w:keepNext", PPR_ORDER)
+            spacing = ensureOrderedChild(ppr, "w:spacing", PPR_ORDER)
+            spacing.set(qn("w:before"), spacing_6pt)
+            spacing.set(qn("w:after"), spacing_6pt)
+            for run in para.iter(qn("w:r")):
+                rpr = ensureChild(run, "w:rPr", insert_at=0)
+                setBold(rpr)
+                setFontSize(rpr, CAPTION_SIZE_PT)
+
+
+def patchCnDocx(docx_path: Path, center_time_range: bool = False) -> None:
+    def editDocument(doc_root: ET.Element) -> None:
+        body = doc_root.find(qn("w:body"))
+        if body is None:
+            raise ValueError(f"Invalid docx (missing w:body): {docx_path}")
+        fixTables(body)
+        fixParagraphs(body, center_time_range=center_time_range)
+
+    updateDocxParts(docx_path, docx_path, {"word/document.xml": editDocument})
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="修补中文化 pandoc docx 的表格与题注版式")
+    parser = argparse.ArgumentParser(description="修补中文 pandoc docx 的表格与题注版式")
     parser.add_argument("docx", type=Path, help="待修补的 docx（就地修改）")
+    parser.add_argument(
+        "--center-time-range",
+        action="store_true",
+        help="将“时间范围”开头段落居中（周报类文档可选启用）",
+    )
     args = parser.parse_args()
     if not args.docx.is_file():
         print(f"not found: {args.docx}", file=sys.stderr)
         return 1
-    doc = Document(str(args.docx))
-    fix_tables(doc)
-    fix_paragraphs(doc)
-    doc.save(str(args.docx))
+    patchCnDocx(args.docx, center_time_range=args.center_time_range)
     print(f"patched: {args.docx}")
     return 0
 
