@@ -34,3 +34,9 @@
 - **地位**：Skill Seekers 的 Windows 编排技能
 - **功能**：在 PowerShell 下先检查 python/skill-seekers/本地 agent/API Key，再确认来源、输出目录与子 skill 名称，按来源类型生成并执行工作流；支持 PDF、DOCX、EPUB、IPYNB、HTML、视频、GitHub 仓库等来源，Claude Code 默认走内置兼容脚本
 - **详情**：参见 [skill-seekers-windows/SKILL.md](skill-seekers-windows/SKILL.md)
+
+### funasr-transcribe/
+
+- **地位**：科研会议离线语音转写技能（阿里 FunASR + CAM++ 声纹分离）
+- **功能**：自动发现本机 FunASR GPU 环境与 FFmpeg，先向使用者收集参会人数/称呼/主题与新术语，离线调用 `SeACo-Paraformer-large` + `CAM++` 输出带时间戳与发言人标签的 `.txt`/`.srt`，并将校对中的误识别词与高频词汇增量同步回 `assets/hotwords.txt`
+- **详情**：参见 [funasr-transcribe/README.md](funasr-transcribe/README.md)
