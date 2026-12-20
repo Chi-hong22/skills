@@ -26,7 +26,7 @@ compatibility: 需要 Python 3（仅标准库）与 Git，支持 Windows PowerSh
    - 严禁引入重型自定义 AST linter、脆弱 Markdown 表格解析器、永久已删符号黑名单、内部冗余 `try/catch` 或高配额多轮统计消融。
    - **高频失误规则**：同类 Agent 失误累计 `>= 2` 次，必须通过上述 4 种护栏之一硬化，**绝不**用加粗感叹号散文打补丁。
 3. **优先级 3 — 受保护科研契约区与 `.scratch/` 工作台**
-   - 执行分类前必读 `references/research-guardrails.md`。物理坐标系/符号与评测指标契约、实证核验的数据集物理边界与逐工况汇报纪律、术语层级/禁用词与论文 claim 边界（`CONTEXT.md`、`GLOSSARY.md`）、历史 `NO-GO`/`superseded` 证伪账本（`.log/`、控制面板、`docs/adr/`）一律默认 `KEEP-CONTRACT`，严禁因“无法静态检查”而删除。
+   - 执行分类前必读 `references/research-guardrails.md`。物理坐标系/符号与评测指标契约、实证核验的数据集物理边界与逐工况汇报纪律、术语层级/禁用词与论文 claim 边界（`CONTEXT.md`、`GLOSSARY.md`）、历史 `NO-GO`/`superseded` 证伪账本（`.log/`、控制面板、`docs/adr/`）一律默认 `KEEP-CONTRACT（保留核心契约）`，严禁因“无法静态检查”而删除。
    - **`.scratch/` 工作台保护**：`.scratch/` 通常是结构化本地工程工作台（含 `INDEX.md`、`<feature-slug>/issues/`、`spec.md`、`fixtures/`、`evidence/`），**绝不可盲目视作临时垃圾**。活跃（`open`/`blocked`）条目或存放未归档证据的目录必须受保护；仅当票据已 `resolved` 且结论与去代号证据已正式归档（如 `Docs/archive/evidence/`、`docs/validation/` 或 `.log/`）时，方可在 Phase 2 提议处置，且**未经用户明确授权绝不删除或移动**。
    - 同样保护个人全局规则与低频运维 Skill：只剥离重复 CLI 参数，不因低频使用而删除。
 4. **优先级 4 — 冻结历史而非篡改历史**
@@ -55,16 +55,16 @@ python scripts/doc_slim.py --project-root <项目根目录> inspect
 
 ### Phase 2：六桶处置表（Authority Gate — 必须停下确认）
 
-结合 `references/classify-and-code.md` 与 `references/research-guardrails.md`，向用户交付完整的**六桶处置表**：
+结合 `references/classify-and-code.md` 与 `references/research-guardrails.md`，向用户交付完整的**六桶处置表**（**拟议处置列与矛盾项必须使用中英双语标签，禁止只写纯英文代号**）：
 
 ```markdown
-| 文件/条目 | 当前体量/问题 | 拟议处置 | 目标位置或最小代码护栏 | 理由 |
+| 文件/条目 | 当前体量/问题 | 拟议处置（中英双语） | 目标位置或最小代码护栏 | 理由 |
 |---|---|---|---|---|
-| ... | ... | DELETE / PROMOTE / MERGE-SSOT / TO-CODE / KEEP-CONTRACT / ARCHIVE-FREEZE | ... | ... |
+| ... | ... | DELETE（直接删除） / PROMOTE（升级转正） / MERGE-SSOT（合并到唯一文档） / TO-CODE（转为极简代码防呆） / KEEP-CONTRACT（保留核心契约） / ARCHIVE-FREEZE（冻结归档） | ... | ... |
 ```
 
-- `PROMOTE`（升级转正）：将有长期价值的开发过程草稿或临时脚本整理为正式文档/正式工具，并**强制改用直观、规律的正式命名**（消灭仅翻遍文档才懂的内部代号）。
-- `DELETE`：仅限已核实零引用且获用户批准的废弃/冗余条目；单独列出**文档与代码矛盾项（`QUERY`）**（标明文档位置、代码位置与差异）。
+- `PROMOTE（升级转正）`：将有长期价值的开发过程草稿或临时脚本整理为正式文档/正式工具，并**强制改用直观、规律的正式命名**（消灭仅翻遍文档才懂的内部代号）。
+- `DELETE（直接删除）`：仅限已核实零引用且获用户批准的废弃/冗余条目；单独列出**`QUERY（待拍板矛盾项）`**（文档与代码现状不一致的条目，标明文档位置、代码位置与差异）。
 - **实验数据与关键可视化提醒（仅科研仓按需触发，无实验目录时静默跳过）**：若仓库存在实验输出或可视化结果目录，在 Phase 2 汇报末尾提醒用户保留关键可视化结果与核心实验数据汇总；对疑似一次性中间结果或使用内部代号的数据目录，**只输出提醒与建议（直观规律命名、清理前先无损归档），严禁未经用户明确授权擅自删除、移动或重命名实验数据**。
 - **硬性闸门**：未获用户明确批准前，**严禁**修改、移动或删除任何仓库文件。
 
@@ -73,10 +73,10 @@ python scripts/doc_slim.py --project-root <项目根目录> inspect
 获批后严格按两步推进，**绝不**将代码行为修改与文档重构混在同一个 commit 中；保留用户既有无关未提交改动，**绝不**擅自 `git push`：
 
 1. **Commit 1（代码护栏、临时脚本处置与真实漂移修复）**
-   - 仅落地已批准的最小代码护栏（4 种允许形态内）、临时脚本的清理或升级转正（`PROMOTE`），以及巡检暴露的真实代码漂移 bug。
+   - 仅落地已批准的最小代码护栏（4 种允许形态内）、临时脚本的清理或升级转正（`PROMOTE（升级转正）`），以及巡检暴露的真实代码漂移 bug。
    - 运行既有测试与新增轻量测试（科研算法须验证数值不变性），确认全绿后提交。
 2. **Commit 2（SSOT 文档瘦身、文档转正与历史冻结）**
-   - 执行单源去重、文档升级转正（`PROMOTE`）、陈旧文档归档/冻结及已批准零引用文档的清理（`DELETE`）。
+   - 执行单源去重（`MERGE-SSOT（合并到唯一文档）`）、文档升级转正（`PROMOTE（升级转正）`）、陈旧文档归档/冻结（`ARCHIVE-FREEZE（冻结归档）`）及已批准零引用文档的清理（`DELETE（直接删除）`）。
    - 收敛 `CLAUDE.md` 时先预览再落盘：
      ```powershell
      python scripts/doc_slim.py --project-root <项目根目录> slim-claude --dry-run
