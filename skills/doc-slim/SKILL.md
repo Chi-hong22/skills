@@ -1,0 +1,97 @@
+---
+name: doc-slim
+description: 对科研与工程仓库的 Markdown 文档及 Agent 提示词执行单源收敛、重复清理、最小化规则转代码与陈旧文档冻结归档。当用户说“文档瘦身”“清理重复文档”“文档审计”“规则转代码”“去重收敛”“合并 AGENTS.md 和 CLAUDE.md”“/slim”“audit docs”“slim docs”或发现多个文档反复拷贝相同 CLI 参数/启动脚本、根级 AGENTS.md/CLAUDE.md 膨胀超预算时触发。不要用于日常编码结束后的轻量增量文档与记忆同步（由 doc-sync 负责），也不要用于维护纵向项目推进与实验日志（.log/ 由 project-log 专属管理）。
+compatibility: 需要 Python 3（仅标准库）与 Git，支持 Windows PowerShell 与类 Unix 环境。
+---
+
+# Doc Slim
+
+把仓库文档从“多处拷贝、靠感叹号打补丁、不断膨胀的散文”收敛为“单源权威（SSOT）+ 预算受控 + 最小代码护栏 + 科研契约受保护”的精简结构。
+
+## 适用与负边界
+
+- **适用**：阶段性文档审计与大瘦身、多文档重复 CLI/阈值/启动块去重、`AGENTS.md` 与 `CLAUDE.md` 单源收敛、将高频出错规则最小化下沉到代码/测试、冻结归档过时计划与旧架构文档。
+- **不适用（严格互斥）**：
+  - 日常开发收尾的轻量增量文档/记忆同步 → 使用 `doc-sync`。
+  - 纵向工程推进记录、实验/调参/NO-GO 节点写入与月结归档（`.log/`）→ 使用 `project-log`。
+
+## 核心优先级与护栏
+
+1. **优先级 1 — 单源权威（SSOT）与 `<16 KB` 预算守卫**
+   - 消除 `AGENTS.md`、`CLAUDE.md`、`README.md`、`docs/` 与本地 `SKILL.md` 之间重复抄写同一套 CLI 参数、阈值表与启动脚本。
+   - 根级 `AGENTS.md` 目标 `< 16 KB`（`16384 B` 预警），硬上限 `24 KB`（`24000 B` 报错，防止尾部 `project-log` 托管块被静默截断）。
+   - 根级 `CLAUDE.md` 通过 `slim-claude` 收敛为 1 行 `See AGENTS.md` 指针壳 + 原样保留的 `project-log` 托管块（兼容 Windows 与 Syncthing，不依赖脆弱符号链接）。
+2. **优先级 2 — 最小化规则下沉（反过度工程硬线）**
+   - 详细标准见 `references/classify-and-code.md`。仅允许 4 种低维护护栏：① 带单位/坐标系的自解释命名；② 单一入口 `assert`/Schema 校验；③ 单一辅助脚本或 CLI `--help` 收口；④ 约 50 行以内的零依赖一致性测试。
+   - 严禁引入重型自定义 AST linter、脆弱 Markdown 表格解析器、永久已删符号黑名单、内部冗余 `try/catch` 或高配额多轮统计消融。
+   - **高频失误规则**：同类 Agent 失误累计 `>= 2` 次，必须通过上述 4 种护栏之一硬化，**绝不**用加粗感叹号散文打补丁。
+3. **优先级 3 — 4 类受保护科研与契约区**
+   - 执行分类前必读 `references/research-guardrails.md`。物理坐标系/符号与评测指标契约、实证核验的数据集物理边界与逐工况汇报纪律、术语层级/禁用词与论文 claim 边界（`CONTEXT.md`、`GLOSSARY.md`）、历史 `NO-GO`/`superseded` 证伪账本（`.log/`、控制面板、`docs/adr/`）一律默认 `KEEP-CONTRACT`，严禁因“无法静态检查”而删除。
+   - 同样保护个人全局规则与低频运维 Skill：只剥离重复 CLI 参数，不因低频使用而删除。
+4. **优先级 4 — 冻结历史而非篡改历史**
+   - 过时计划（`plans/`）或被取代的旧架构文档移入 `archive/`，或在顶部加 `[SUPERSEDED BY <新路径>]` 冻结头并从活跃导航摘除，不改写历史正文。
+
+## 标准四阶段工作流（含权限闸门）
+
+### Phase 1：只读巡检（Inspect）
+
+先执行零副作用巡检，摸清体量、重复块、死链、私有盘符与受保护区：
+
+```powershell
+python scripts/doc_slim.py --project-root <项目根目录> inspect
+```
+
+需要机读汇总时加 `--json`。巡检自动覆盖：
+- 所有 Markdown 字节数与行数（分离 `active`、`protected`、`log`、`archive`、`plans`），标出根级文件 `>16 KB` WARN / `>24 KB` ERROR；
+- `AGENTS.md` 与 `CLAUDE.md` 指针壳状态、正文重叠率与 `project-log` 托管块完整性；
+- 跨活跃文档的重复段落与重复代码块（规范化哈希）；
+- 活跃文档中的死相对链接与疑似失效的反引号本地文件路径；
+- 活跃文档中的私有 Windows 盘符路径（`D:\...`、`file:///C:/...`）；
+- 活跃导航中仍指向 `plans/` 或 `archive/` 的陈旧引用。
+
+### Phase 2：五桶处置表（Authority Gate — 必须停下确认）
+
+结合 `references/classify-and-code.md` 与 `references/research-guardrails.md`，向用户交付完整的**五桶处置表**：
+
+```markdown
+| 文件/条目 | 当前体量/问题 | 拟议处置 | 目标位置或最小代码护栏 | 理由 |
+|---|---|---|---|---|
+| ... | ... | DELETE / MERGE-SSOT / TO-CODE / KEEP-CONTRACT / ARCHIVE-FREEZE | ... | ... |
+```
+
+同时单独列出 **文档与代码矛盾项（`QUERY`）**（标明文档位置、代码位置与差异）。
+**硬性闸门**：未获用户明确批准前，**严禁**修改、移动或删除任何仓库文件。
+
+### Phase 3：双提交拆分执行（Two-Commit Split）
+
+获批后严格按两步推进，**绝不**将代码行为修改与文档重构混在同一个 commit 中；保留用户既有无关未提交改动，**绝不**擅自 `git push`：
+
+1. **Commit 1（代码护栏与真实漂移修复）**
+   - 仅落地已批准的最小代码护栏（4 种允许形态内）及巡检暴露的真实代码漂移 bug。
+   - 运行既有测试与新增轻量测试（科研算法须验证数值不变性），确认全绿后提交。
+2. **Commit 2（SSOT 文档瘦身与历史冻结）**
+   - 执行单源去重与陈旧文档归档/冻结。
+   - 收敛 `CLAUDE.md` 时先预览再落盘：
+     ```powershell
+     python scripts/doc_slim.py --project-root <项目根目录> slim-claude --dry-run
+     python scripts/doc_slim.py --project-root <项目根目录> slim-claude
+     ```
+   - 运行快速验收闸门：
+     ```powershell
+     python scripts/doc_slim.py --project-root <项目根目录> check
+     ```
+   - 确认 `check` 退出码为 `0` 后提交。若本次瘦身改变了工程契约、验证入口或文档架构，再通过 `project-log` 记录 1 条 `docs（文档契约）` 节点。
+
+### Phase 4：可选轻量盲测抽检（Lightweight Spot Check）
+
+仅当本次删减幅度较大且对某条隐性契约是否流失存疑时，派发 **1 个全新零上下文只读子代理**，执行 **1 个最易踩坑的典型任务**，验证其仅凭瘦身后文档与代码能否一次做对（替代高成本多轮消融实验）。无重大不确定性时直接跳过。
+
+## 脚本速查
+
+| 命令 | 用途 | 副作用 | 退出码 |
+|---|---|---|---|
+| `python scripts/doc_slim.py --project-root <dir> inspect [--json]` | 只读体检与重复/死链/盘符/托管块审计 | 无 | `0` 成功，`1`/`2` 参数或校验异常 |
+| `python scripts/doc_slim.py --project-root <dir> check [--json]` | 瘦身后硬红线快速闸门（`>24 KB`、损坏托管块、死链、私有盘符） | 无 | `0` 通过/仅警告，`1` 存在硬错误 |
+| `python scripts/doc_slim.py --project-root <dir> slim-claude [--dry-run]` | 将 `CLAUDE.md` 幂等收敛为 `See AGENTS.md` 指针壳并原样保留 `project-log` 块 | `--dry-run` 无写入；正式执行原子写入 `CLAUDE.md` | `0` 成功/无变化，非 `0` 安全拒绝 |
+
+`slim-claude` 遇到以下任一情况立即拒绝执行且零写入：`AGENTS.md` 缺失、`CLAUDE.md` 为符号链接、`CLAUDE.md` 非有效 UTF-8、`project-log` 托管标记残缺/重复/嵌套/错序。

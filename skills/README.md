@@ -40,3 +40,15 @@
 - **地位**：科研会议离线语音转写技能（阿里 FunASR + CAM++ 声纹分离）
 - **功能**：自动发现本机 FunASR GPU 环境与 FFmpeg，先向使用者收集参会人数/称呼/主题与新术语，离线调用 `SeACo-Paraformer-large` + `CAM++` 输出带时间戳与发言人标签的 `.txt`/`.srt`，并将校对中的误识别词与高频词汇增量同步回 `assets/hotwords.txt`
 - **详情**：参见 [funasr-transcribe/README.md](funasr-transcribe/README.md)
+
+### doc-sync/
+
+- **地位**：会话后轻量增量文档同步技能（Windows / 科研多 Agent 环境）
+- **功能**：基于单一真相源（SSOT）与双根文件契约对齐活跃文档与 Agent 记忆，保护 `project-log` 托管块与科研留痕，配套零依赖只读快检脚本 `scripts/doc_sync_check.py`（检查 `AGENTS.md` 字节预算、`CLAUDE.md` 指针壳、死链、私有盘符与相对时间词）
+- **详情**：参见 [doc-sync/README.md](doc-sync/README.md)
+
+### doc-slim/
+
+- **地位**：科研与工程仓库文档瘦身与单源收敛技能
+- **功能**：先只读体检再经五桶处置表审批，按“最小代码护栏 → SSOT 文档瘦身”双提交落地，保护四类科研/契约红线与个人全局规则，配套零依赖脚本 `scripts/doc_slim.py`（`inspect` / `check` / 保留 `project-log` 块的幂等 `slim-claude`）
+- **详情**：参见 [doc-slim/README.md](doc-slim/README.md)
