@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Zero-dependency documentation slimming audit and CLAUDE.md convergence tool.
 
-- Input: Target project root directory (Markdown docs, optional Git metadata) and assets/claude-pointer.md.tpl.
-- Output: Structured inspect/check reports (human-readable or JSON) and idempotent CLAUDE.md pointer-shell rewrites.
+- Input: Target project root directory (Markdown docs, optional Git metadata, read-only .scratch/ & untracked workspace clues) and assets/claude-pointer.md.tpl.
+- Output: Structured inspect/check reports (human-readable or JSON, with read-only workspace_clues in inspect) and idempotent CLAUDE.md pointer-shell rewrites.
 - Pos: Deterministic CLI backbone for the doc-slim skill under skills/doc-slim/scripts/.
 - Notice: 一旦本文件被更新，务必更新开头注释及所属文件夹的 README.md。
 """
@@ -28,6 +28,9 @@ from urllib.parse import unquote
 
 ROOT_WARN_BYTES = 16384
 ROOT_ERROR_BYTES = 24000
+UNTRACKED_CLUES_LIMIT = 25
+SCRATCH_ENTRIES_LIMIT = 25
+SCRATCH_WORKBENCH_NOTICE = "protected workbench (check ticket status before action — never auto-delete)"
 
 PROMPT_BEGIN_RE = re.compile(r"<!--\s*project-log:begin(?:\s+schema=(\d+))?\s*-->")
 PROMPT_END_RE = re.compile(r"<!--\s*project-log:end\s*-->")
@@ -751,6 +754,114 @@ def _git_ignored_paths(root: Path, rel_paths: Sequence[str]) -> set[str]:
     }
 
 
+def _inspect_scratch_workbench(root: Path) -> dict[str, Any]:
+    """Read-only inspection of .scratch/ as a protected local engineering workbench."""
+    scratch_dir = root / ".scratch"
+    if not scratch_dir.is_dir() or _is_link_or_junction(scratch_dir):
+        return {
+            "exists": False,
+            "path": ".scratch",
+            "status": "absent",
+            "notice": SCRATCH_WORKBENCH_NOTICE,
+            "has_index_md": False,
+            "entries": [],
+            "total_entries": 0,
+            "truncated": False,
+        }
+
+    has_index_md = (scratch_dir / "INDEX.md").is_file()
+    children = sorted(scratch_dir.iterdir(), key=lambda p: p.name.lower())
+    entries: list[dict[str, Any]] = []
+    for child in children[:SCRATCH_ENTRIES_LIMIT]:
+        is_link = _is_link_or_junction(child)
+        is_dir = child.is_dir() and not is_link
+        hints: list[str] = []
+        if is_dir:
+            if (child / "issues").is_dir():
+                hints.append("issues/")
+            if (child / "spec.md").is_file():
+                hints.append("spec.md")
+            if (child / "evidence").is_dir():
+                hints.append("evidence/")
+            if (child / "fixtures").is_dir():
+                hints.append("fixtures/")
+        entries.append(
+            {
+                "name": child.name,
+                "kind": "dir" if is_dir else "file",
+                "hints": hints,
+            }
+        )
+
+    return {
+        "exists": True,
+        "path": ".scratch",
+        "status": "protected_workbench",
+        "notice": SCRATCH_WORKBENCH_NOTICE,
+        "has_index_md": has_index_md,
+        "entries": entries,
+        "total_entries": len(children),
+        "truncated": len(children) > SCRATCH_ENTRIES_LIMIT,
+    }
+
+
+def _collect_untracked_clues(root: Path, is_git: bool) -> dict[str, Any]:
+    """Read-only list of non-ignored Git untracked paths (excluding .log/ and .scratch/)."""
+    if not is_git:
+        return {
+            "available": False,
+            "entries": [],
+            "total_count": 0,
+            "truncated": False,
+            "limit": UNTRACKED_CLUES_LIMIT,
+        }
+
+    res = _run_git(root, ["status", "--porcelain", "-z"])
+    if res.returncode != 0:
+        return {
+            "available": False,
+            "entries": [],
+            "total_count": 0,
+            "truncated": False,
+            "limit": UNTRACKED_CLUES_LIMIT,
+        }
+
+    untracked: list[str] = []
+    tokens = res.stdout.split(b"\x00")
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if not tok:
+            continue
+        # In porcelain -z, rename/copy entries carry an extra NUL-terminated original path.
+        if len(tok) >= 3 and (tok[0:1] in (b"R", b"C") or tok[1:2] in (b"R", b"C")):
+            i += 1
+            continue
+        if tok.startswith(b"?? "):
+            rel = tok[3:].decode("utf-8", errors="replace").replace("\\", "/")
+            top = rel.rstrip("/").split("/", 1)[0].lower()
+            if top in {".log", ".scratch"}:
+                continue
+            untracked.append(rel)
+
+    untracked.sort()
+    return {
+        "available": True,
+        "entries": untracked[:UNTRACKED_CLUES_LIMIT],
+        "total_count": len(untracked),
+        "truncated": len(untracked) > UNTRACKED_CLUES_LIMIT,
+        "limit": UNTRACKED_CLUES_LIMIT,
+    }
+
+
+def _collect_workspace_clues(root: Path, is_git: bool) -> dict[str, Any]:
+    return {
+        "scratch_workbench": _inspect_scratch_workbench(root),
+        "untracked_clues": _collect_untracked_clues(root, is_git),
+    }
+
+
 def analyze_project(root: Path) -> dict[str, Any]:
     """Run read-only project documentation audit and return structured report."""
     rel_files, is_git = discover_markdown_files(root)
@@ -1088,6 +1199,8 @@ def analyze_project(root: Path) -> dict[str, Any]:
     for d in docs:
         category_counts[d["category"]] += 1
 
+    workspace_clues = _collect_workspace_clues(root, is_git)
+
     return {
         "project_root": str(root),
         "is_git_repo": is_git,
@@ -1114,6 +1227,7 @@ def analyze_project(root: Path) -> dict[str, Any]:
         "dead_backtick_paths": dead_backtick_paths,
         "private_drive_paths": private_drive_paths,
         "stale_nav_references": stale_nav_references,
+        "workspace_clues": workspace_clues,
         "hard_errors": hard_errors,
         "warnings": warnings,
     }
@@ -1219,6 +1333,42 @@ def _format_inspect_report(report: dict[str, Any]) -> str:
             )
         if len(report["stale_nav_references"]) > 20:
             lines.append(f"  ... (+{len(report['stale_nav_references']) - 20} more)")
+
+    lines.append("")
+    lines.append("[7] Workspace Clues (read-only; non-blocking)")
+    clues = report.get("workspace_clues", {})
+    scratch = clues.get("scratch_workbench", {})
+    if not scratch.get("exists"):
+        lines.append("  - .scratch/ workbench: (absent)")
+    else:
+        idx_flag = "yes" if scratch.get("has_index_md") else "no"
+        lines.append(
+            f"  - .scratch/ workbench: PRESENT — {scratch['notice']} "
+            f"(INDEX.md={idx_flag}, entries={scratch['total_entries']})"
+        )
+        for entry in scratch.get("entries", []):
+            suffix = "/" if entry["kind"] == "dir" else ""
+            hints_str = f" [{', '.join(entry['hints'])}]" if entry.get("hints") else ""
+            lines.append(f"    * {entry['name']}{suffix}{hints_str}")
+        if scratch.get("truncated"):
+            extra = scratch["total_entries"] - len(scratch["entries"])
+            lines.append(f"    ... (+{extra} more entries)")
+
+    untracked = clues.get("untracked_clues", {})
+    if not untracked.get("available"):
+        lines.append("  - Git untracked clues: (not a git repo)")
+    elif not untracked.get("entries"):
+        lines.append("  - Git untracked clues (excludes .log/ and .scratch/): (none)")
+    else:
+        shown = len(untracked["entries"])
+        total = untracked["total_count"]
+        lines.append(
+            f"  - Git untracked clues ({shown} shown / {total} total; excludes .log/ and .scratch/):"
+        )
+        for rel in untracked["entries"]:
+            lines.append(f"    * {rel}")
+        if untracked.get("truncated"):
+            lines.append(f"    ... (+{total - shown} more; capped at {untracked['limit']})")
 
     return "\n".join(lines)
 
@@ -1331,7 +1481,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    p_inspect = subparsers.add_parser("inspect", help="只读巡检文档体量、重复块、死链、私有盘符与托管块")
+    p_inspect = subparsers.add_parser("inspect", help="只读巡检文档体量、重复块、死链、私有盘符、托管块与工作区线索")
     p_inspect.add_argument("--project-root", dest="sub_project_root", default=None, help="目标项目根目录")
     p_inspect.add_argument("--json", action="store_true", help="输出完整 JSON 报告")
 
