@@ -50,5 +50,5 @@
 ### doc-slim/
 
 - **地位**：科研与工程仓库文档瘦身与单源收敛技能
-- **功能**：先只读体检再经五桶处置表审批，按“最小代码护栏 → SSOT 文档瘦身”双提交落地，保护四类科研/契约红线与个人全局规则，配套零依赖脚本 `scripts/doc_slim.py`（`inspect` / `check` / 保留 `project-log` 块的幂等 `slim-claude`）
+- **功能**：先只读体检（含 `.scratch/` 工作台与未跟踪线索），再经六桶处置表（含 `PROMOTE` 升级转正）审批，按“最小代码护栏/临时脚本清理 → SSOT 文档瘦身”双提交落地，保护四类科研/契约红线、实验数据授权底线与个人全局规则，配套零依赖脚本 `scripts/doc_slim.py`（`inspect` / `check` / 保留 `project-log` 块的幂等 `slim-claude`）
 - **详情**：参见 [doc-slim/README.md](doc-slim/README.md)
