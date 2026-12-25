@@ -11,8 +11,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 from dataclasses import dataclass
 from datetime import date
+from itertools import chain
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -27,7 +29,42 @@ GITIGNORE_BEGIN = "# project-log:begin"
 GITIGNORE_END = "# project-log:end"
 ENTRY_RE = re.compile(r"(?m)^#### (\d{4}-\d{2}-\d{2})：(.+)$")
 NODE_ID_RE = re.compile(r"LOG-(\d{8})-(\d{2,})")
+LINKED_NODE_RE = re.compile(r"LOG-\d{8}-\d+")
+FIELD_RE = re.compile(r"^- \*\*(.+?)\*\*：(.*)$")
+BLOCK_MARKER_RE = re.compile(r"^(?:>+|[-*+]|\d+[.)])(?:[ \t]+|$)")
 FULL_COMMIT_RE = re.compile(r"(?i)(?<![0-9a-f])([0-9a-f]{40})(?![0-9a-f])")
+SHORT_COMMIT_RE = re.compile(r"(?i)(?<![0-9a-zA-Z_-])([0-9a-f]{7,39})(?![0-9a-zA-Z_-])")
+COMMIT_CONTEXT_RE = re.compile(r"(?:\bcommit\b(?:[ \t]+hash\b)?|@)[\s`*：:#（(]*$", re.IGNORECASE)
+RELATION_REFERENCE_RE = re.compile(
+    r"^`?(?:precedes|supersedes|superseded[- ]by|corrects|validates|follow[- ]up|"
+    r"depends[- ]on|references|ref|前置|后续|取代|被取代|替代|正式替代|更正|修正|验证|承接|引用|基线)"
+    r"`?(?=$|[\s:：，,（(])",
+    re.IGNORECASE,
+)
+PHRASE_REFERENCE_RE = re.compile(
+    r"\b(?:precedes|supersedes|superseded[- ]by|corrects|validates|follow[- ]up)\b|"
+    r"承接|沿用|基于|截至|前置|取代|替代|旧提交|历史提交|基线",
+    re.IGNORECASE,
+)
+SUPERSEDED_RE = re.compile(r"正式替代|替代节点|被.+替代|取代|superseded[- ]by", re.IGNORECASE)
+NO_GO_CHECKS = (
+    (
+        "reopen",
+        r"重开条件|重审条件|重启条件|重新开启|重审前提|何时重开|何时重审|不再重开|永不重开|reopen|revisit",
+        "缺少重开或重审条件",
+    ),
+    (
+        "refutation",
+        r"反证|坑点|必踩|踩坑|失败门槛|证伪|失效|不可行|破坏|不收敛|恶化|退化|缺陷|矛盾|冲突|不成立|"
+        r"失败|拒绝理由|停止理由|refutation|counterexample|pitfall|failure|infeasible",
+        "缺少失败门槛、坑点或反证",
+    ),
+    (
+        "coverage",
+        r"覆盖|既有方案|现有方案|已有方案|已有实现|替代方案|替代路线|对照组|基线|coverage",
+        "缺少与既有方案或基线的覆盖边界对照",
+    ),
+)
 
 TYPE_LABELS = {
     "implementation": "功能实现",
@@ -81,8 +118,11 @@ DEFAULT_README = """{{CONTRACT_MARKER}}
 - 当前活跃日志：`.log/active.md`
 - 历史归档：`.log/archive/YYYY-MM.md`
 - Schema：{{SCHEMA_VERSION}}
-- 节点按可独立复核的工程状态或项目认知转移划分，不按 commit、文件或会话拆分。
+- 一个节点只有一个主类型。实验结果、路线否决和有据决策分开记录，通过 `precedes`、`superseded-by`、`evidence` 串联。
 - 核心链路：目标或问题 → 思路或假设 → 数据与证据 → 判读与决策 → 边界与未验证项。
+- 删减闲聊、文件和命令流水账，保留任意来源的关键原话、反证或硬约束（≤10 行，用缩进引用或列表）。
+- 否决写清触发设想、逐条反证、既有方案覆盖边界、可继承内核、不能再宣称的内容及重开门槛。决策可据证据区分已证实、部分证实和待验证项。
+- `关联` 中单列本节点 `commit <hash>`，基线和因果引用另列。全长 hash 或本地唯一解析的 7–39 位前缀可用于去重。
 - 应用运行日志、调试输出、遥测和生成产物不属于本目录。
 """
 
@@ -90,14 +130,30 @@ DEFAULT_ACTIVE = """<!-- project-log:active schema={{SCHEMA_VERSION}} month={{CU
 # {{PROJECT_NAME}} 项目活跃日志：{{CURRENT_MONTH}}
 
 > 当前月份唯一写入点。月结后由 `project-log rollover` 原子归档。
+
+<!--
+每节点一个主类型。实验、否决与有据决策分别记录，用关联串联。
+- **目标或问题**：
+  > ≤10 行关键原始锚点（不限来源）。
+- **结果**：按证据收口。
+  - 否决列逐条反证和既有方案覆盖边界。
+  - 决策区分已证实、部分证实和待验证。
+- **判读与决策**：否决时说明可继承内核及载体，或明确无。
+- **边界与未验证项**：说明不能宣称的内容和重开条件。
+- **关联**：
+  - commit <本节点 hash>
+  - `precedes`: <前置节点> @ <引用 hash>
+  - `superseded-by`: <正式取代节点>
+  - `evidence`: <数据或复现入口>
+-->
 """
 
 DEFAULT_PROMPT = """<!-- project-log:begin schema={{SCHEMA_VERSION}} -->
 ## Project Log
 
-本项目使用全局 `project-log` Skill 管理工程与研究日志。Skill 内部合同是首要规则，仓库根目录 `.log/README.md` 是便于人和 Agent 查阅的附属镜像。
+可复核的工程或研究进展用 `project-log` Skill 写入 `.log/active.md`。Skill 合同优先，离线见 `.log/README.md`，追溯历史时读 `.log/archive/`。
 
-任务形成可复核的工程状态、研究认知、实验结论或决策变化时，使用该 Skill 更新 `.log/active.md`；普通文档同步和文件流水账应克制合并到对应主节点。追溯历史时再读取 `.log/archive/`。不得把计划、推测、应用运行日志、生成产物或敏感信息写成已确认事实。
+一节点一主类型；实验、否决和有据决策分开并关联。思路、数据、判读、边界与修改正文优先；删流水账，保留任意来源的关键短原文或列表（≤10 行）。否决写清触发、反证、覆盖边界、可继承内核和重开条件，决策以证据收口。复杂迁移或批量补录由主 Agent 规划复核，非重叠机械工作可委派子 Agents。纯计划、运行日志、原始产物和敏感信息不入日志。
 <!-- project-log:end -->
 """
 
@@ -556,20 +612,33 @@ def _next_node_id(root: Path, day: str) -> str:
     return f"LOG-{prefix}-{maximum + 1:02d}"
 
 
-def _field(label: str, value: str | None) -> str | None:
-    if value is None or not value.strip():
+def _field(label: str, value: str | None, *, quote: bool = False) -> str | None:
+    if not value or not value.strip():
         return None
-    return f"- **{label}**：{value.strip()}"
+    lines = [line.rstrip() for line in value.strip("\r\n").splitlines()]
+    while not lines[0]:
+        lines.pop(0)
+    while not lines[-1]:
+        lines.pop()
+
+    header = f"- **{label}**："
+    first_line = lines[0].lstrip()
+    if quote and len(lines) > 1:
+        if not all(BLOCK_MARKER_RE.match(line.lstrip()) for line in lines if line):
+            lines = textwrap.dedent("\n".join(lines)).split("\n")
+            return header + "\n" + "\n".join(f"  > {line}" if line else "  >" for line in lines)
+
+    if not BLOCK_MARKER_RE.match(first_line):
+        header += first_line
+        lines = lines[1:]
+    if not lines:
+        return header
+    dedented = textwrap.dedent("\n".join(lines)).split("\n")
+    return header + "\n" + "\n".join(f"  {line}" if line else "" for line in dedented)
 
 
 def _content_field(value: str | None) -> str | None:
-    if value is None or not value.strip():
-        return None
-    lines = [line.rstrip() for line in value.strip().splitlines()]
-    if len(lines) == 1:
-        return f"- **修改正文**：{lines[0].strip()}"
-    body = "\n".join(f"  > {line}" if line else "  >" for line in lines)
-    return "- **修改正文**：\n" + body
+    return _field("修改正文", value, quote=True)
 
 
 def build_entry(
@@ -643,12 +712,14 @@ def record(root: Path, args: argparse.Namespace) -> dict[str, object]:
         "decision": args.decision,
         "boundaries": args.boundaries,
     }
-    missing = [name for name, value in core_values.items() if not value or not value.strip()]
+    missing = [name for name, value in core_values.items() if not any(
+        _without_block_markers(line) for line in (value or "").splitlines()
+    )]
     if missing:
         raise ProjectLogError("标准节点必须显式提供目标、思路、数据、判读和边界；缺少：" + ", ".join(missing))
     if args.evidence_status == "superseded":
         relation = values["relations"] or ""
-        if not re.search(r"正式替代|替代节点|被.+替代|取代|superseded by", relation, re.IGNORECASE):
+        if not SUPERSEDED_RE.search(relation):
             raise ProjectLogError("superseded 节点必须通过 --relations 指明正式替代关系。")
     entry = build_entry(root, day, args.title, args.type, args.evidence_status, values)
     node_id = NODE_ID_RE.search(entry)
@@ -727,10 +798,60 @@ def _git_commits(root: Path, ref: str) -> list[GitCommit]:
     return commits
 
 
+def _repo_commit_hashes(root: Path) -> set[str]:
+    commits: set[str] = set()
+    for ref in ("--all", "HEAD"):
+        result = _run_git(root, ["rev-list", ref], check=False)
+        if result.returncode == 0:
+            commits.update(line.lower() for line in result.stdout.splitlines() if FULL_COMMIT_RE.fullmatch(line))
+    return commits
+
+
+def _owned_commits(fields: dict[str, list[str]], repo_commits: set[str]) -> tuple[set[str], set[str]]:
+    """Return owned commit hashes and explicitly ambiguous prefixes for a node."""
+    node_id = next(iter(fields.get("节点 ID", [])), "").strip().strip("`")
+    owned: set[str] = set()
+    ambiguous: set[str] = set()
+    for label, lines in fields.items():
+        is_relation = label == "关联"
+        separator = r"[;；\n]" if is_relation else r"[;；。，,\n]"
+        for phrase in re.split(separator, "\n".join(lines)):
+            phrase = _without_block_markers(phrase)
+            is_reference = label == "背景与基线" or (is_relation and RELATION_REFERENCE_RE.match(phrase))
+            matches = chain(FULL_COMMIT_RE.finditer(phrase), SHORT_COMMIT_RE.finditer(phrase))
+            for match in matches:
+                commit_hash = match.group(1).lower()
+                prefix = phrase[:match.start()]
+                if len(commit_hash) < 40:
+                    candidates = (item for item in repo_commits if item.startswith(commit_hash))
+                    resolved = next(candidates, None)
+                    if resolved is None:
+                        continue
+                    if next(candidates, None) is not None:
+                        if is_relation or COMMIT_CONTEXT_RE.search(prefix):
+                            ambiguous.add(commit_hash)
+                        continue
+                    commit_hash = resolved
+                if is_reference or (not is_relation and PHRASE_REFERENCE_RE.search(prefix)):
+                    continue
+                linked_ids = LINKED_NODE_RE.findall(prefix)
+                if is_relation:
+                    # A following node ID can qualify the hash, e.g. "abc1234 (LOG-…)".
+                    suffix_node = re.match(r"^[`\s@（(]*(LOG-\d{8}-\d+)", phrase[match.end():])
+                    if suffix_node:
+                        linked_ids.append(suffix_node.group(1))
+                if all(linked == node_id for linked in linked_ids):
+                    owned.add(commit_hash)
+    return owned, ambiguous
+
+
 def _existing_commits(root: Path) -> set[str]:
+    repo_commits = _repo_commit_hashes(root)
     hashes: set[str] = set()
     for path in _all_log_files(root):
-        hashes.update(match.group(1).lower() for match in FULL_COMMIT_RE.finditer(_read_text(path).text))
+        for _, _, block in _entry_blocks(_read_text(path).text):
+            owned, _ = _owned_commits(_parse_fields(block), repo_commits)
+            hashes.update(owned)
     return hashes
 
 
@@ -907,20 +1028,32 @@ def _entry_blocks(text: str) -> list[tuple[str, str, str]]:
     return blocks
 
 
-def _content_stats(block: str) -> tuple[bool, int]:
-    match = re.search(r"^- \*\*修改正文\*\*：(.*)$", block, re.MULTILINE)
-    if not match:
-        return False, 0
-    if match.group(1).strip():
-        return True, 1
-    count = 0
-    for line in block[match.end() :].splitlines():
-        if line.startswith("  >"):
-            if line[3:].strip():
-                count += 1
+def _parse_fields(block: str) -> dict[str, list[str]]:
+    fields: dict[str, list[str]] = {}
+    lines = None
+    for line in block.splitlines():
+        match = FIELD_RE.match(line)
+        if match:
+            lines = fields.setdefault(match.group(1), [])
+            lines.append(match.group(2).strip())
         elif line.strip():
-            break
-    return True, count
+            if lines is not None and line.startswith((" ", "\t")):
+                lines.append(line.strip())
+            else:
+                lines = None
+    return fields
+
+
+def _without_block_markers(line: str) -> str:
+    line = line.strip()
+    while match := BLOCK_MARKER_RE.match(line):
+        line = line[match.end():].lstrip()
+    return line
+
+
+def _content_stats(block: str) -> tuple[bool, int]:
+    count = sum(bool(_without_block_markers(line)) for line in _parse_fields(block).get("修改正文", []))
+    return count > 0, count
 
 
 def _audit_prompt(path: Path, issues: list[dict[str, str]]) -> None:
@@ -957,11 +1090,13 @@ def audit(root: Path) -> dict[str, object]:
     gitignore = root / ".gitignore"
     if not gitignore.exists() or _gitignore_marker_state(_read_text(gitignore).text) != "valid":
         issues.append({"severity": "error", "code": "gitignore-marker", "path": ".gitignore", "message": "缺少有效 project-log 例外块。"})
-    if _run_git(root, ["rev-parse", "--is-inside-work-tree"], check=False).returncode == 0 and (log_dir / "active.md").exists():
+    is_git = _run_git(root, ["rev-parse", "--is-inside-work-tree"], check=False).returncode == 0
+    if is_git and (log_dir / "active.md").exists():
         ignored = _run_git(root, ["check-ignore", "-q", ".log/active.md"], check=False)
         if ignored.returncode == 0:
             issues.append({"severity": "error", "code": "git-ignored", "path": ".log/active.md", "message": "活跃日志仍被 Git 忽略。"})
 
+    repo_commits = _repo_commit_hashes(root)
     seen_commits: dict[str, str] = {}
     temp_re = re.compile(r"方案\s*\d+|方法\s*[A-Za-zＡ-Ｚａ-ｚ]|临时")
     for path in _all_log_files(root):
@@ -972,7 +1107,9 @@ def audit(root: Path) -> dict[str, object]:
         if dates != sorted(dates):
             issues.append({"severity": "error", "code": "date-order", "path": relative, "message": "节点日期不是升序。"})
         for entry_date, title, block in blocks:
-            node_match = NODE_ID_RE.search(block)
+            fields = _parse_fields(block)
+            node_id_value = next(iter(fields.get("节点 ID", [])), "").strip().strip("`")
+            node_match = NODE_ID_RE.fullmatch(node_id_value)
             if not node_match or node_match.group(1) != entry_date.replace("-", ""):
                 issues.append({"severity": "error", "code": "node-id", "path": relative, "message": f"节点“{title}”缺少与日期一致的节点 ID。"})
             type_match = re.search(r"^- \*\*类型\*\*：([a-z-]+)（([^）]+)）", block, re.MULTILINE)
@@ -983,8 +1120,7 @@ def audit(root: Path) -> dict[str, object]:
             if not status_match or STATUS_LABELS.get(status) != status_match.group(2):
                 issues.append({"severity": "error", "code": "evidence-status", "path": relative, "message": f"节点“{title}”证据状态或中文含义无效。"})
             for core_label in ("目标或问题", "思路或假设", "数据与证据", "判读与决策", "边界与未验证项"):
-                field_match = re.search(rf"^- \*\*{re.escape(core_label)}\*\*：\s*(.+)$", block, re.MULTILINE)
-                if not field_match or not field_match.group(1).strip():
+                if not any(_without_block_markers(line) for line in fields.get(core_label, [])):
                     issues.append({"severity": "error", "code": "core-field", "path": relative, "message": f"节点“{title}”缺少核心字段“{core_label}”。"})
             node_type = type_match.group(1) if type_match else None
             has_content, content_lines = _content_stats(block)
@@ -995,14 +1131,26 @@ def audit(root: Path) -> dict[str, object]:
                     issues.append({"severity": "warning", "code": "content-too-long", "path": relative, "message": f"节点“{title}”修改正文 {content_lines} 行，超过 10 行，建议改为主体概述 + 细节原文指针。"})
             if status in {"verified", "no-go"} and temp_re.search(block):
                 issues.append({"severity": "warning", "code": "temporary-wording", "path": relative, "message": f"正式节点“{title}”仍含方案1、方法A或临时等中间表述。"})
-            if status == "superseded" and not re.search(r"正式替代|替代节点|被.+替代|取代|superseded by", block, re.IGNORECASE):
-                issues.append({"severity": "error", "code": "superseded-relation", "path": relative, "message": f"节点“{title}”未说明正式替代关系。"})
-            for commit_hash in {match.group(1).lower() for match in FULL_COMMIT_RE.finditer(block)}:
+            if status == "superseded":
+                relation_text = "\n".join(line for label, lines in fields.items()
+                                          if label not in {"类型", "证据状态"} for line in lines)
+                if not SUPERSEDED_RE.search(relation_text):
+                    issues.append({"severity": "error", "code": "superseded-relation", "path": relative, "message": f"节点“{title}”未说明正式替代关系。"})
+            if (node_type == "no-go" or status == "no-go") and status != "git-backfill":
+                evidence = "\n".join(line for label, lines in fields.items()
+                                     if label not in {"节点 ID", "类型", "证据状态", "关联"} for line in lines)
+                for check, pattern, message in NO_GO_CHECKS:
+                    if not re.search(pattern, evidence, re.IGNORECASE):
+                        issues.append({"severity": "warning", "code": f"no-go-{check}-missing", "path": relative, "message": f"节点“{title}”{message}。"})
+            owned, ambiguous = _owned_commits(fields, repo_commits)
+            for prefix in sorted(ambiguous):
+                issues.append({"severity": "warning", "code": "ambiguous-commit", "path": relative, "message": f"节点“{title}”的短 commit hash {prefix} 匹配多个提交；请使用完整 hash。"})
+            for commit_hash in sorted(owned):
                 if commit_hash in seen_commits:
                     issues.append({"severity": "error", "code": "duplicate-commit", "path": relative, "message": f"commit {commit_hash} 已在 {seen_commits[commit_hash]} 记录。"})
                 else:
                     seen_commits[commit_hash] = f"{relative}:{title}"
-    if _run_git(root, ["rev-parse", "--is-inside-work-tree"], check=False).returncode == 0:
+    if is_git:
         try:
             missing_commits = [
                 commit.commit_hash
@@ -1013,7 +1161,7 @@ def audit(root: Path) -> dict[str, object]:
             issues.append({"severity": "warning", "code": "git-coverage-unavailable", "path": ".git", "message": str(exc)})
         else:
             if missing_commits:
-                issues.append({"severity": "warning", "code": "git-unrecorded", "path": ".git", "message": f"存在 {len(missing_commits)} 个尚未由完整 hash 关联的提交；可运行 sync。"})
+                issues.append({"severity": "warning", "code": "git-unrecorded", "path": ".git", "message": f"存在 {len(missing_commits)} 个尚未由有效 commit hash 关联的提交；可运行 sync。"})
     errors = sum(issue["severity"] == "error" for issue in issues)
     warnings = sum(issue["severity"] == "warning" for issue in issues)
     return {"status": "ok" if errors == 0 else "failed", "errors": errors, "warnings": warnings, "issues": issues}
