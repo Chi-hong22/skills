@@ -1,6 +1,8 @@
 ---
 name: funasr-transcribe
-description: Use when transcribing Chinese or Chinese-English mixed research meetings, advisor discussions, or audio/video recordings offline on local GPU with Alibaba FunASR (SeACo-Paraformer-large + CAM++ speaker diarization), including collecting meeting context/speaker count beforehand and syncing misrecognized or high-frequency domain terms back into hotwords.txt.
+description: Offline Chinese and Chinese-English mixed research meeting transcription on local GPU with Alibaba FunASR (SeACo-Paraformer-large + CAM++ speaker diarization), including pre-run context collection and hotwords.txt sync. Manual invocation only (invoke explicitly via /funasr-transcribe or $funasr-transcribe).
+compatibility: Requires Python 3, local Alibaba FunASR GPU environment, and FFmpeg (auto-discovered by scripts/transcribe.py).
+disable-model-invocation: true
 ---
 
 # FunASR 科研会议离线语音转写
@@ -28,7 +30,7 @@ description: Use when transcribing Chinese or Chinese-English mixed research mee
 
 ## 标准交互工作流（Agent 执行准则）
 
-当用户要求转写音频/视频，或整理录音文字时，按以下 4 步推进：
+仅在用户手动调用本技能（如 `/funasr-transcribe`、`$funasr-transcribe` 或明确指定使用本技能）时执行，不因普通对话提及录音或转写而自动触发。启动后按以下 4 步推进：
 
 ### 第 1 步：转写前收集必要上下文（先问再跑）
 在启动转写前，若用户尚未提供，用简短问题一次问清以下必要信息（不啰嗦，用户答“默认/不知道”就直接推进）：
@@ -79,6 +81,7 @@ python <skill>/scripts/transcribe.py --add-hotwords "MBES,因子图,声速剖面
 
 ## 脚本与目录结构
 
+- `agents/openai.yaml` — OpenAI Codex 等客户端的界面元数据与手动触发策略（`policy.allow_implicit_invocation: false`）
 - `scripts/transcribe.py` — 统一 CLI 入口（自动发现本机 FunASR 环境与 FFmpeg、自动切换虚拟环境、GPU 推理 `SeACo-Paraformer-large` + `CAM++`、输出 `.txt`/`.srt`）
 - `scripts/_hotwords.py` — 热词库读写、大小写不敏感去重与分组增量写回共用模块
 - `assets/hotwords.txt` — 持久沉淀的领域热词库（每次转写自动加载）

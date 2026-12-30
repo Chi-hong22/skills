@@ -9,7 +9,11 @@
 
 ### SKILL.md
 - **地位**：核心技能定义文件
-- **功能**：定义转写前询问参会人数/称呼/主题/新术语、本地 GPU 离线转写调用，以及转写后将误识别词与高频术语回写 `assets/hotwords.txt` 的完整 Agent 交互闭环
+- **功能**：定义手动触发策略（`disable-model-invocation: true`）、转写前询问参会人数/称呼/主题/新术语、本地 GPU 离线转写调用，以及转写后将误识别词与高频术语回写 `assets/hotwords.txt` 的完整 Agent 交互闭环
+
+### agents/
+- **地位**：跨客户端触发策略与界面元数据目录
+- **功能**：存放 `openai.yaml`，为 OpenAI Codex 等不读取 `disable-model-invocation` 的客户端声明 `policy.allow_implicit_invocation: false`（仅手动触发；详见 [agents/README.md](agents/README.md)）
 
 ### scripts/
 - **地位**：命令行脚本与热词管理目录

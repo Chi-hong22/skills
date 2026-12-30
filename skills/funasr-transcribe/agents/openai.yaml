@@ -1,0 +1,6 @@
+interface:
+  display_name: "FunASR 科研会议转写"
+  short_description: "Offline Chinese/bilingual research meeting transcription via local FunASR GPU + CAM++"
+  default_prompt: "使用 $funasr-transcribe 对指定音视频进行本地 FunASR 离线转写，并在校对后同步热词。"
+policy:
+  allow_implicit_invocation: false

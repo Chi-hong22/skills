@@ -37,8 +37,8 @@
 
 ### funasr-transcribe/
 
-- **地位**：科研会议离线语音转写技能（阿里 FunASR + CAM++ 声纹分离）
-- **功能**：自动发现本机 FunASR GPU 环境与 FFmpeg，先向使用者收集参会人数/称呼/主题与新术语，离线调用 `SeACo-Paraformer-large` + `CAM++` 输出带时间戳与发言人标签的 `.txt`/`.srt`，并将校对中的误识别词与高频词汇增量同步回 `assets/hotwords.txt`
+- **地位**：科研会议离线语音转写技能（阿里 FunASR + CAM++ 声纹分离，仅手动触发）
+- **功能**：手动调用后自动发现本机 FunASR GPU 环境与 FFmpeg，先向使用者收集参会人数/称呼/主题与新术语，离线调用 `SeACo-Paraformer-large` + `CAM++` 输出带时间戳与发言人标签的 `.txt`/`.srt`，并将校对中的误识别词与高频词汇增量同步回 `assets/hotwords.txt`
 - **详情**：参见 [funasr-transcribe/README.md](funasr-transcribe/README.md)
 
 ### doc-sync/
