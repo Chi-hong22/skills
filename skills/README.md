@@ -52,6 +52,13 @@
 - **地位**：科研与工程仓库文档瘦身与单源收敛技能
 - **功能**：先只读体检（含 `.scratch/` 工作台与未跟踪线索），再经六桶处置表（含 `PROMOTE` 升级转正）审批，按“最小代码护栏/临时脚本清理 → SSOT 文档瘦身”双提交落地，保护四类科研/契约红线、实验数据授权底线与个人全局规则，配套零依赖脚本 `scripts/doc_slim.py`（`inspect` / `check` / 保留 `project-log` 块的幂等 `slim-claude`）
 - **详情**：参见 [doc-slim/README.md](doc-slim/README.md)
+
+### project-ruler/
+
+- **地位**：项目取舍原则与逐工况验收标尺技能（暂存备用）
+- **功能**：无前置 `init` 仪式，按需认领或提炼项目的领域约束三分表（写明成立前提与模式边界）、含反转条件的二选一取舍原则与双层逐工况实测标尺（快测初筛尺 + 全量验收尺、代理指标证明边界、基线溯源与红线护栏），与 `project-log`、`doc-sync`、`doc-slim` 共管单源文档体系
+- **详情**：参见 [project-ruler/README.md](project-ruler/README.md)
+
 ### idea-check/
 
 - **地位**：点子与方案动手前/定型前安检及最小判别实验技能
